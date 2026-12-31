@@ -18,7 +18,7 @@ jobs:
     timeout-minutes: 90
 
     steps:
-      - name: Checkout repository (untuk file patch/config jika ada)
+      - name: Checkout repository
         uses: actions/checkout@v4
 
       - name: Install dependencies
@@ -40,22 +40,18 @@ jobs:
           curl -LSs "https://raw.githubusercontent.com/KernelSU-Next/KernelSU-Next/next/kernel/setup.sh" \
             | bash -s "${{ github.event.inputs.ksu_branch }}"
 
-      - name: Apply custom manual hook patch (jika tersedia)
+      - name: Auto-patch Manual Hooks (Syscall Hook for <=4.9)
         working-directory: kernel
         run: |
-          if [ -f "$GITHUB_WORKSPACE/patches/ksu_manual_hook.patch" ]; then
-            echo "Menerapkan patches/ksu_manual_hook.patch..."
-            git apply "$GITHUB_WORKSPACE/patches/ksu_manual_hook.patch"
-          else
-            echo "::warning::File patches/ksu_manual_hook.patch tidak ditemukan. Pastikan manual hook sudah terpasang atau gunakan syscall-table/kprobes."
-          fi
+          curl -LSs "https://raw.githubusercontent.com/JackA1ltman/NonGKI_Kernel_Build_2nd/mainline/Patches/syscall_hook_patches.sh" \
+            -o syscall_hook_patches.sh
+          chmod +x syscall_hook_patches.sh
+          bash syscall_hook_patches.sh
 
-      - name: Download toolchain (Clang & GCC)
-        run: |
-          mkdir -p "$HOME/tc"
-          curl -LSs "https://github.com/ZyCromerZ/Clang/releases/latest/download/Clang-18-latest.tar.gz" \
-            -o "$HOME/tc/clang.tar.gz" || true
-          # Jika link latest berubah, sesuaikan dengan URL tarball Clang/GCC pilihanmu
+          echo "=== Verifikasi hasil auto-patch manual hook ==="
+          grep -rn "ksu_handle_" kernel/ fs/ drivers/input/input.c || true
+          echo "=== Verifikasi ksu_handle_sys_reboot di kernel/reboot.c ==="
+          grep -n "ksu_handle_sys_reboot" kernel/reboot.c || true
 
       - name: Configure & Build Kernel
         working-directory: kernel
@@ -67,7 +63,6 @@ jobs:
 
           make O=out mido_defconfig
 
-          # Aktifkan KernelSU-Next Manual Hook & matikan KPROBES
           ./scripts/config --file out/.config \
             -e KSU \
             -e KSU_MANUAL_HOOK \
@@ -76,9 +71,6 @@ jobs:
 
           echo "=== Verifikasi config KSU ==="
           grep -E "CONFIG_KSU|CONFIG_KPROBES" out/.config || true
-
-          echo "=== Verifikasi panggilan manual hook ==="
-          grep -rn "ksu_handle_" kernel/ fs/ drivers/input/input.c || true
 
           make -j"$(nproc --all)" O=out Image.gz-dtb
 
